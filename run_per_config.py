@@ -72,6 +72,8 @@ def main():
         # Detect script type and use appropriate interpreter
         if script.endswith(".expect"):
             cmd = ["expect", script]
+        elif script.endswith(".py"):
+            cmd = ["python3", script]
         else:
             cmd = ["bash", script]
 

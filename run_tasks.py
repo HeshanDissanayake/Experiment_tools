@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import math
 import itertools
 import subprocess
 import time
@@ -62,14 +63,60 @@ def load_config(config_path, params):
     keys = sorted(selected_params.keys())
     values = [selected_params[k] for k in keys]
     combinations = list(itertools.product(*values))
-    
+
+    # Resolve formula values (strings like "2*NR + MR") using other keys as variables
+    _FORMULA_BUILTINS = {
+        "__builtins__": {},
+        "floor": math.floor,
+        "ceil": math.ceil,
+        "min": min,
+        "max": max,
+        "abs": abs,
+        "round": round,
+        "log2": math.log2,
+        "log": math.log,
+        "sqrt": math.sqrt,
+        "pow": pow,
+    }
+
+    def resolve_formulas(combo_dict):
+        resolved = dict(combo_dict)
+        max_passes = len(resolved)
+        for _ in range(max_passes):
+            unresolved = {k for k, v in resolved.items() if isinstance(v, str)}
+            if not unresolved:
+                break
+            context = {k: v for k, v in resolved.items() if not isinstance(v, str)}
+            progress = False
+            for k in list(unresolved):
+                try:
+                    val = eval(resolved[k], _FORMULA_BUILTINS, context)
+                    resolved[k] = int(val) if isinstance(val, float) and val == int(val) else val
+                    progress = True
+                except NameError:
+                    continue
+            if not progress:
+                still = {k: resolved[k] for k in unresolved if isinstance(resolved[k], str)}
+                raise ValueError(f"Cannot resolve formulas (circular or unknown refs): {still}")
+        return resolved
+
+    # Build resolved combos and deduplicate
+    seen = set()
     tasks = []
     for combo in combinations:
+        raw = dict(zip(keys, combo))
+        resolved = resolve_formulas(raw)
+
+        dedup_key = tuple(sorted(resolved.items()))
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+
         task_args = []
         param_desc_parts = []
-        for k, v in zip(keys, combo):
-            task_args.extend([f"--{k}", str(v)])
-            param_desc_parts.append(f"{k}={v}")
+        for k in keys:
+            task_args.extend([f"--{k}", str(resolved[k])])
+            param_desc_parts.append(f"{k}={resolved[k]}")
         
         tasks.append({
             'args': task_args,
